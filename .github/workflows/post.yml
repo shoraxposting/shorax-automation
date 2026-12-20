@@ -1,0 +1,30 @@
+name: Post scheduled content
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: post-scheduled
+  cancel-in-progress: false
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Publish due posts
+        run: node post.js
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          FB_PAGE_ID_SHORAX: ${{ secrets.FB_PAGE_ID_SHORAX }}
+          FB_TOKEN_SHORAX: ${{ secrets.FB_TOKEN_SHORAX }}
+          FB_PAGE_ID_SHORAX_TAP: ${{ secrets.FB_PAGE_ID_SHORAX_TAP }}
+          FB_TOKEN_SHORAX_TAP: ${{ secrets.FB_TOKEN_SHORAX_TAP }}
