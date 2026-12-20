@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Post Scheduler</title>
+<style>
+:root{--bg:#f7f7f5;--card:#fff;--ink:#1d1d1b;--muted:#7a7a74;--line:#e6e6e1;--accent:#2b6cb0}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--ink)}
+main{max-width:980px;margin:32px auto;padding:0 16px;display:grid;grid-template-columns:1fr 1fr;gap:20px}
+@media(max-width:800px){main{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px}
+h1{font-size:20px;margin:0 0 16px}
+h2{font-size:13px;margin:0 0 12px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.05em}
+label{display:block;font-size:13px;color:var(--muted);margin:12px 0 4px}
+input,textarea{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fff}
+textarea{min-height:90px;resize:vertical}
+.targets{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.targets label{margin:0;display:flex;gap:8px;align-items:center;color:var(--ink);font-size:14px;padding:7px 9px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
+.targets input{width:auto;margin:0}
+button{width:100%;margin-top:16px;padding:11px;border:0;border-radius:8px;background:var(--accent);color:#fff;font:inherit;font-weight:600;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+.row{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line);font-size:14px}
+.row:last-child{border-bottom:0}
+.muted{color:var(--muted)}
+.tag{font-size:12px;padding:2px 8px;border-radius:99px;background:#eee;white-space:nowrap;align-self:start}
+.posted{background:#e6f4ea}.failed{background:#fde8e8}.scheduled{background:#fff4d6}
+.msg{font-size:13px;margin-top:10px;color:var(--muted);min-height:18px}
+.hidden{display:none}
+</style>
+</head>
+<body>
+
+<!--
+SETUP (one time, about 5 minutes):
+1. Supabase > SQL editor, run:
+
+   create table posts (
+     id bigint generated always as identity primary key,
+     platform text, account text, scheduled_at timestamptz,
+     video_url text, title text, caption text,
+     status text default 'scheduled', post_id text, error text,
+     created_at timestamptz default now()
+   );
+   alter table posts enable row level security;
+   create policy "owner" on posts for all to authenticated using (true) with check (true);
+
+   insert into storage.buckets (id, name, public) values ('videos', 'videos', true);
+   create policy "upload" on storage.objects for insert to authenticated with check (bucket_id = 'videos');
+
+2. Supabase > Authentication > Providers: turn OFF "Allow new users to sign up"
+   so only your email can ever log in.
+3. Paste your Project URL and anon (public) key below.
+   The anon key is safe to put in this page. Never put the service_role key here.
+-->
+
+<main>
+  <section class="card" id="loginView">
+    <h1>Sign in</h1>
+    <label for="email">Your email</label>
+    <input id="email" type="email" placeholder="you@example.com">
+    <label for="password">Password</label>
+    <input id="password" type="password">
+    <button id="loginBtn">Sign in</button>
+    <button id="magicBtn" style="background:#fff;color:var(--ink);border:1px solid var(--line)">Email me a login link instead</button>
+    <div class="msg" id="loginMsg"></div>
+  </section>
+
+  <section class="card hidden" id="appView" style="grid-column:1/-1;display:none">
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px" class="appGrid">
+      <div>
+        <h1>New post</h1>
+        <h2>Post to</h2>
+        <div class="targets" id="targets"></div>
+
+        <label for="when">Date and time (IST)</label>
+        <input id="when" type="datetime-local">
+
+        <label for="video">Video</label>
+        <input id="video" type="file" accept="video/*">
+
+        <label for="title">Title (YouTube)</label>
+        <input id="title" type="text">
+
+        <label for="caption">Caption</label>
+        <textarea id="caption"></textarea>
+
+        <button id="scheduleBtn">Schedule</button>
+        <div class="msg" id="formMsg"></div>
+      </div>
+
+      <div>
+        <h1>Queue</h1>
+        <div id="queue"><p class="muted">Loading...</p></div>
+        <button id="refreshBtn" style="background:#fff;color:var(--ink);border:1px solid var(--line)">Refresh</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>
+// ---- CONFIG: replace these two values ----
+const SUPABASE_URL = "https://owzmgryyhtklittrramf.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable__c0TcfSb0bkuTFwUY5wmgg_-e1p63xd";
+
+// ---- Your accounts: edit names to match your Pages / profiles / channels ----
+const TARGETS = [
+  { id: "fb1", platform: "fb", label: "FB: ShoraX" },
+  { id: "fb2", platform: "fb", label: "FB: ShoraX Tap Cleaner" },
+  { id: "ig1", platform: "ig", label: "IG: i_am_aashu1301" },
+  { id: "ig2", platform: "ig", label: "IG: shorax_cleaner_" },
+  { id: "yt1", platform: "yt", label: "YT: ShoraX" },
+  { id: "yt2", platform: "yt", label: "YT: ShoraX Cleaner" },
+];
+
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+const fmt = (iso) => new Date(iso).toLocaleString("en-IN", {
+  timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"
+});
+
+// Build target checkboxes
+$("targets").innerHTML = TARGETS.map(t =>
+  `<label><input type="checkbox" value="${t.id}"> ${esc(t.label)}</label>`).join("");
+
+// Auth
+async function init() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (session) showApp(); else $("loginView").style.display = "";
+}
+
+function showApp() {
+  $("loginView").style.display = "none";
+  $("appView").style.display = "";
+  $("appView").style.display = "block";
+  loadQueue();
+}
+
+$("loginBtn").onclick = async () => {
+  const email = $("email").value.trim();
+  const password = $("password").value;
+  if (!email || !password) return $("loginMsg").textContent = "Enter email and password.";
+  const { error } = await sb.auth.signInWithPassword({ email, password });
+  $("loginMsg").textContent = error ? error.message : "Signed in.";
+};
+
+$("magicBtn").onclick = async () => {
+  const email = $("email").value.trim();
+  if (!email) return $("loginMsg").textContent = "Enter your email first.";
+  const { error } = await sb.auth.signInWithOtp({
+    email, options: { emailRedirectTo: location.href }
+  });
+  $("loginMsg").textContent = error ? error.message : "Check your email for the login link.";
+};
+
+sb.auth.onAuthStateChange((event, session) => {
+  if (session) showApp();
+});
+
+// Queue
+async function loadQueue() {
+  const { data, error } = await sb.from("posts")
+    .select("*").order("scheduled_at", { ascending: true }).limit(60);
+  if (error) { $("queue").innerHTML = `<p class="muted">${esc(error.message)}</p>`; return; }
+  $("queue").innerHTML = data.length ? data.map(p => `
+    <div class="row">
+      <div>
+        <b>${esc(p.account)}</b> <span class="muted">${fmt(p.scheduled_at)}</span><br>
+        <span class="muted">${esc(p.title || p.caption || "")}</span>
+        ${p.error ? `<br><span style="color:#b00020">${esc(p.error)}</span>` : ""}
+      </div>
+      <span class="tag ${esc(p.status)}">${esc(p.status)}</span>
+    </div>`).join("") : `<p class="muted">Nothing scheduled yet.</p>`;
+}
+$("refreshBtn").onclick = loadQueue;
+
+// Schedule
+$("scheduleBtn").onclick = async () => {
+  const btn = $("scheduleBtn");
+  const msg = (t) => $("formMsg").textContent = t;
+
+  const picked = [...document.querySelectorAll("#targets input:checked")]
+    .map(i => TARGETS.find(t => t.id === i.value));
+  const when = $("when").value;
+  const file = $("video").files[0];
+  const title = $("title").value.trim();
+  const caption = $("caption").value.trim();
+
+  if (!picked.length) return msg("Pick at least one account.");
+  if (!when) return msg("Pick a date and time.");
+  if (!file) return msg("Choose a video.");
+
+  btn.disabled = true;
+  msg("Uploading video...");
+
+  // Upload video to public storage (Instagram needs a public URL)
+  const path = `${Date.now()}-${file.name.replace(/[^\w.-]/g, "_")}`;
+  const up = await sb.storage.from("videos").upload(path, file, { contentType: file.type });
+  if (up.error) { btn.disabled = false; return msg("Upload failed: " + up.error.message); }
+  const videoUrl = sb.storage.from("videos").getPublicUrl(path).data.publicUrl;
+
+  // datetime-local is IST here; convert to UTC for storage
+  const scheduledAt = new Date(when + ":00+05:30").toISOString();
+
+  const rows = picked.map(t => ({
+    platform: t.platform, account: t.label, scheduled_at: scheduledAt,
+    video_url: videoUrl, title, caption, status: "scheduled"
+  }));
+
+  const { error } = await sb.from("posts").insert(rows);
+  btn.disabled = false;
+  if (error) return msg("Save failed: " + error.message);
+
+  msg(`Scheduled on ${picked.length} account(s).`);
+  $("title").value = ""; $("caption").value = ""; $("video").value = "";
+  document.querySelectorAll("#targets input").forEach(i => i.checked = false);
+  loadQueue();
+};
+
+init();
+</script>
+</body>
+</html>
