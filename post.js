@@ -1,21 +1,37 @@
-// Publishes due Facebook posts from the Supabase "posts" table.
-// Runs inside GitHub Actions (Node 20+, uses built-in fetch, no npm packages).
+// Publishes due posts from the Supabase "posts" table.
+// Facebook rows -> Facebook Page videos. Instagram rows -> Instagram Reels.
+// Runs inside GitHub Actions (Node 20+, built-in fetch, no npm packages).
 
 const SB_URL = process.env.SUPABASE_URL;
 const SB_KEY = process.env.SUPABASE_SERVICE_KEY;
 const GRAPH = "https://graph.facebook.com/v21.0";
 
-// Maps the account label used in scheduler.html to its Page ID and token (GitHub Secrets)
-const FB_PAGES = {
+// Each account label used in scheduler.html maps to its target and GitHub secrets.
+// Instagram accounts post with the token of the Facebook Page they are linked to.
+const ACCOUNTS = {
   "FB: ShoraX": {
+    platform: "fb",
     id: process.env.FB_PAGE_ID_SHORAX,
     token: process.env.FB_TOKEN_SHORAX,
   },
   "FB: ShoraX Tap Cleaner": {
+    platform: "fb",
     id: process.env.FB_PAGE_ID_SHORAX_TAP,
     token: process.env.FB_TOKEN_SHORAX_TAP,
   },
+  "IG: i_am_aashu1301": {
+    platform: "ig",
+    id: process.env.IG_USER_ID_AASHU,
+    token: process.env.FB_TOKEN_SHORAX,
+  },
+  "IG: shorax_cleaner_": {
+    platform: "ig",
+    id: process.env.IG_USER_ID_SHORAX_CLEANER,
+    token: process.env.FB_TOKEN_SHORAX_TAP,
+  },
 };
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function sb(path, options = {}) {
   const res = await fetch(`${SB_URL}/rest/v1/${path}`, {
@@ -40,23 +56,65 @@ function updatePost(id, fields) {
   });
 }
 
-async function postVideoToFacebook(page, videoUrl, title, caption) {
-  const params = new URLSearchParams({
-    file_url: videoUrl,
-    description: caption || "",
-    access_token: page.token,
-  });
-  if (title) params.set("title", title);
-
-  const res = await fetch(`${GRAPH}/${page.id}/videos`, {
+// Graph API helpers: POST sends a form body, GET reads a query string
+async function graphPost(path, params) {
+  const res = await fetch(`${GRAPH}/${path}`, {
     method: "POST",
-    body: params,
+    body: new URLSearchParams(params),
   });
   const data = await res.json();
-  if (!res.ok || data.error) {
-    throw new Error(data.error?.message || `HTTP ${res.status}`);
-  }
+  if (!res.ok || data.error) throw new Error(data.error?.message || `HTTP ${res.status}`);
+  return data;
+}
+
+async function graphGet(path, params) {
+  const res = await fetch(`${GRAPH}/${path}?${new URLSearchParams(params)}`);
+  const data = await res.json();
+  if (!res.ok || data.error) throw new Error(data.error?.message || `HTTP ${res.status}`);
+  return data;
+}
+
+async function postVideoToFacebook(acct, videoUrl, title, caption) {
+  const params = {
+    file_url: videoUrl,
+    description: caption || "",
+    access_token: acct.token,
+  };
+  if (title) params.title = title;
+  const data = await graphPost(`${acct.id}/videos`, params);
   return data.id;
+}
+
+async function postReelToInstagram(acct, videoUrl, caption) {
+  // 1. Create a media container from the public video URL
+  const container = await graphPost(`${acct.id}/media`, {
+    media_type: "REELS",
+    video_url: videoUrl,
+    caption: caption || "",
+    access_token: acct.token,
+  });
+
+  // 2. Wait until Instagram has processed the video (up to about 5 minutes)
+  let ready = false;
+  for (let i = 0; i < 30 && !ready; i++) {
+    await sleep(10000);
+    const status = await graphGet(container.id, {
+      fields: "status_code,status",
+      access_token: acct.token,
+    });
+    if (status.status_code === "FINISHED") ready = true;
+    else if (status.status_code === "ERROR" || status.status_code === "EXPIRED") {
+      throw new Error(`Instagram processing ${status.status_code}: ${status.status || ""}`);
+    }
+  }
+  if (!ready) throw new Error("Instagram processing timed out");
+
+  // 3. Publish the processed container
+  const published = await graphPost(`${acct.id}/media_publish`, {
+    creation_id: container.id,
+    access_token: acct.token,
+  });
+  return published.id;
 }
 
 async function main() {
@@ -66,17 +124,17 @@ async function main() {
 
   const now = encodeURIComponent(new Date().toISOString());
   const due = await sb(
-    `posts?status=eq.scheduled&platform=eq.fb&scheduled_at=lte.${now}` +
+    `posts?status=eq.scheduled&platform=in.(fb,ig)&scheduled_at=lte.${now}` +
       `&order=scheduled_at.asc&limit=20`
   );
-  console.log(`Due Facebook posts: ${due.length}`);
+  console.log(`Due posts: ${due.length}`);
 
   for (const post of due) {
-    const page = FB_PAGES[post.account];
-    if (!page || !page.id || !page.token) {
+    const acct = ACCOUNTS[post.account];
+    if (!acct || !acct.id || !acct.token) {
       await updatePost(post.id, {
         status: "failed",
-        error: "No Page ID or token saved in GitHub secrets for this account",
+        error: "No ID or token saved in GitHub secrets for this account",
       });
       continue;
     }
@@ -90,14 +148,12 @@ async function main() {
     if (!claimed.length) continue;
 
     try {
-      const fbId = await postVideoToFacebook(
-        page,
-        post.video_url,
-        post.title,
-        post.caption
-      );
-      await updatePost(post.id, { status: "posted", post_id: fbId, error: null });
-      console.log(`Posted row ${post.id} to ${post.account} (${fbId})`);
+      const newId =
+        acct.platform === "ig"
+          ? await postReelToInstagram(acct, post.video_url, post.caption)
+          : await postVideoToFacebook(acct, post.video_url, post.title, post.caption);
+      await updatePost(post.id, { status: "posted", post_id: String(newId), error: null });
+      console.log(`Posted row ${post.id} to ${post.account} (${newId})`);
     } catch (err) {
       await updatePost(post.id, {
         status: "failed",
