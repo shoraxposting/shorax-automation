@@ -124,7 +124,7 @@ async function main() {
 
   const now = encodeURIComponent(new Date().toISOString());
   const due = await sb(
-    `posts?status=eq.scheduled&platform=in.(fb,ig)&scheduled_at=lte.${now}` +
+    `posts?status=eq.scheduled&post_id=is.null&platform=in.(fb,ig)&scheduled_at=lte.${now}` +
       `&order=scheduled_at.asc&limit=20`
   );
   console.log(`Due posts: ${due.length}`);
