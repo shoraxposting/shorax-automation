@@ -163,8 +163,16 @@ sb.auth.onAuthStateChange((event, session) => {
 
 // Queue
 async function loadQueue() {
+  // Today's date in IST, then the start and end of that day in IST
+  const istDay = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
+  const start = new Date(istDay + "T00:00:00+05:30").toISOString();
+  const end = new Date(istDay + "T23:59:59.999+05:30").toISOString();
   const { data, error } = await sb.from("posts")
-    .select("*").order("scheduled_at", { ascending: true }).limit(60);
+    .select("*")
+    .gte("scheduled_at", start)
+    .lte("scheduled_at", end)
+    .order("scheduled_at", { ascending: true })
+    .limit(60);
   if (error) { $("queue").innerHTML = `<p class="muted">${esc(error.message)}</p>`; return; }
   $("queue").innerHTML = data.length ? data.map(p => `
     <div class="row">
