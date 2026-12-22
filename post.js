@@ -1,5 +1,6 @@
 // Publishes due posts from the Supabase "posts" table.
-// Facebook rows -> Facebook Page videos. Instagram rows -> Instagram Reels.
+// Facebook: videos go to the Page's videos, photos go to the Page's photos.
+// Instagram: videos are published as Reels, photos as image posts.
 // Runs inside GitHub Actions (Node 20+, built-in fetch, no npm packages).
 
 const SB_URL = process.env.SUPABASE_URL;
@@ -74,9 +75,11 @@ async function graphGet(path, params) {
   return data;
 }
 
-async function postVideoToFacebook(acct, videoUrl, title, caption) {
+// ---------- Facebook ----------
+
+async function postVideoToFacebook(acct, mediaUrl, title, caption) {
   const params = {
-    file_url: videoUrl,
+    file_url: mediaUrl,
     description: caption || "",
     access_token: acct.token,
   };
@@ -84,6 +87,18 @@ async function postVideoToFacebook(acct, videoUrl, title, caption) {
   const data = await graphPost(`${acct.id}/videos`, params);
   return data.id;
 }
+
+async function postPhotoToFacebook(acct, mediaUrl, caption) {
+  const data = await graphPost(`${acct.id}/photos`, {
+    url: mediaUrl,
+    caption: caption || "",
+    published: "true",
+    access_token: acct.token,
+  });
+  return data.post_id || data.id;
+}
+
+// ---------- Instagram ----------
 
 async function postReelToInstagram(acct, videoUrl, caption) {
   // 1. Create a media container from the public video URL
@@ -117,6 +132,24 @@ async function postReelToInstagram(acct, videoUrl, caption) {
   return published.id;
 }
 
+async function postImageToInstagram(acct, imageUrl, caption) {
+  // 1. Create a container from the public image URL (JPEG works best)
+  const container = await graphPost(`${acct.id}/media`, {
+    image_url: imageUrl,
+    caption: caption || "",
+    access_token: acct.token,
+  });
+
+  // 2. Publish it
+  const published = await graphPost(`${acct.id}/media_publish`, {
+    creation_id: container.id,
+    access_token: acct.token,
+  });
+  return published.id;
+}
+
+// ---------- Main ----------
+
 async function main() {
   if (!SB_URL || !SB_KEY) {
     throw new Error("Missing SUPABASE_URL or SUPABASE_SERVICE_KEY");
@@ -147,11 +180,19 @@ async function main() {
     });
     if (!claimed.length) continue;
 
+    const isPhoto = post.media_type === "image";
+
     try {
-      const newId =
-        acct.platform === "ig"
-          ? await postReelToInstagram(acct, post.video_url, post.caption)
+      let newId;
+      if (acct.platform === "ig") {
+        newId = isPhoto
+          ? await postImageToInstagram(acct, post.video_url, post.caption)
+          : await postReelToInstagram(acct, post.video_url, post.caption);
+      } else {
+        newId = isPhoto
+          ? await postPhotoToFacebook(acct, post.video_url, post.caption)
           : await postVideoToFacebook(acct, post.video_url, post.title, post.caption);
+      }
       await updatePost(post.id, { status: "posted", post_id: String(newId), error: null });
       console.log(`Posted row ${post.id} to ${post.account} (${newId})`);
     } catch (err) {
