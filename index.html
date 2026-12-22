@@ -77,8 +77,8 @@ SETUP (one time, about 5 minutes):
         <label for="when">Date and time (IST)</label>
         <input id="when" type="datetime-local">
 
-        <label for="video">Video</label>
-        <input id="video" type="file" accept="video/*">
+        <label for="video">Video or photo</label>
+        <input id="video" type="file" accept="video/*,image/*">
 
         <label for="title">Title (YouTube)</label>
         <input id="title" type="text">
@@ -214,7 +214,8 @@ $("scheduleBtn").onclick = async () => {
 
   const rows = picked.map(t => ({
     platform: t.platform, account: t.label, scheduled_at: scheduledAt,
-    video_url: videoUrl, title, caption, status: "scheduled"
+    video_url: videoUrl, media_type: file.type.startsWith("image/") ? "image" : "video",
+    title, caption, status: "scheduled"
   }));
 
   const { error } = await sb.from("posts").insert(rows);
