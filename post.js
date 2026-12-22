@@ -16,8 +16,8 @@ const ACCOUNTS = {
   },
   "FB: ShoraX Tap Cleaner": {
     platform: "fb",
-    id: process.env.FB_PAGE_ID_SHORAX_TAP,
-    token: process.env.FB_TOKEN_SHORAX_TAP,
+    id: process.env.FB_PAGE_ID_SHORAX_TAP_CLEANER,
+    token: process.env.FB_TOKEN_SHORAX_TAP_CLEANER,
   },
   "IG: i_am_aashu1301": {
     platform: "ig",
@@ -27,7 +27,7 @@ const ACCOUNTS = {
   "IG: shorax_cleaner_": {
     platform: "ig",
     id: process.env.IG_USER_ID_SHORAX_CLEANER,
-    token: process.env.FB_TOKEN_SHORAX_TAP,
+    token: process.env.FB_TOKEN_SHORAX_TAP_CLEANER,
   },
 };
 
