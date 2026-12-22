@@ -26,7 +26,7 @@ jobs:
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           FB_PAGE_ID_SHORAX: ${{ secrets.FB_PAGE_ID_SHORAX }}
           FB_TOKEN_SHORAX: ${{ secrets.FB_TOKEN_SHORAX }}
-          FB_PAGE_ID_SHORAX_TAP: ${{ secrets.FB_PAGE_ID_SHORAX_TAP }}
-          FB_TOKEN_SHORAX_TAP: ${{ secrets.FB_TOKEN_SHORAX_TAP }}
+          FB_PAGE_ID_SHORAX_TAP_CLEANER: ${{ secrets.FB_PAGE_ID_SHORAX_TAP_CLEANER }}
+          FB_TOKEN_SHORAX_TAP_CLEANER: ${{ secrets.FB_TOKEN_SHORAX_TAP_CLEANER }}
           IG_USER_ID_AASHU: ${{ secrets.IG_USER_ID_AASHU }}
           IG_USER_ID_SHORAX_CLEANER: ${{ secrets.IG_USER_ID_SHORAX_CLEANER }}
